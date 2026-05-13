@@ -75,23 +75,40 @@ setInterval(checkHealth, 20000);
 
 // Flush pending writes
 async function flushQueue() {
+  if (pendingQueue.length === 0) {
+    console.log(C.gray + '[Queue] Không có task nào cần sync' + C.reset);
+    return;
+  }
+
+  console.log(C.cyan + `[Queue] Bắt đầu sync ${pendingQueue.length} task...` + C.reset);
+
   while (pendingQueue.length > 0) {
     const task = pendingQueue.shift();
     const db = task.target === 'db1' ? db_1 : db_2;
-    const alive = task.target === 'db1' ? db1Alive : db2Alive;
+    const targetName = task.target === 'db1' ? 'db_1' : 'db_2';
 
-    if (!alive) {
+    if (!(task.target === 'db1' ? db1Alive : db2Alive)) {
+      console.log(C.yellow + `[Queue] ${targetName} vẫn DOWN → Hoãn sync` + C.reset);
       pendingQueue.unshift(task);
       break;
     }
 
     try {
+      console.log(C.yellow + `[Sync] Đang chạy → ${targetName}:` + C.reset, task.sql.substring(0, 100));
+      
       await db.query(task.sql);
-      console.log(C.green + `[Sync] OK → ${task.target}` + C.reset);
+      
+      console.log(C.green + `[Sync] ✅ Thành công → ${targetName}` + C.reset);
     } catch (err) {
-      console.error(C.red + `[Sync] Failed → ${task.target}` + C.reset);
-      pendingQueue.unshift(task);
-      break;
+      console.error(C.red + `[Sync] ❌ Thất bại → ${targetName}:` + C.reset, err.message);
+      
+      // Nếu vẫn bị terminate thì đẩy lại queue
+      if (err.code === '57P01' || err.code === 'ECONNRESET') {
+        pendingQueue.unshift(task);
+        if (task.target === 'db1') db1Alive = false;
+        else db2Alive = false;
+      }
+      break; // Dừng lại nếu sync lỗi
     }
   }
 }
@@ -128,14 +145,21 @@ const sql = {
       return callback(new Error('Both databases are down'), null);
     }
 
-    let successCount = 0;
-    let errorCount = 0;
+    const tasks = [];
 
-    const tryWrite = (db, target) => {
+    if (db1Alive) tasks.push({ db: db_1, target: 'db1' });
+    if (db2Alive) tasks.push({ db: db_2, target: 'db2' });
+
+    let completed = 0;
+
+    tasks.forEach(({ db, target }) => {
+      const targetName = target === 'db1' ? 'db_1' : 'db_2';
+
       db.query(queryStr, (err, res) => {
+        completed++;
+
         if (err) {
-          errorCount++;
-          console.error(C.red + `❌ ${target} Write Failed` + C.reset);
+          console.error(C.red + `❌ ${targetName} Write Failed` + C.reset, err.message);
 
           if (err.code === '57P01') {
             if (target === 'db1') db1Alive = false;
@@ -143,23 +167,19 @@ const sql = {
           }
 
           // Queue để sync sau
-          pendingQueue.push({ sql: queryStr, target: target === 'db1' ? 'db1' : 'db2' });
+          pendingQueue.push({ sql: queryStr, target });
+          console.log(C.yellow + `[Queue] Đã thêm task sync cho ${targetName}` + C.reset);
         } else {
-          successCount++;
-          console.log(C.green + `✅ ${target} Write OK` + C.reset);
+          console.log(C.green + `✅ ${targetName} Write OK` + C.reset);
         }
 
-        // Gọi callback khi cả 2 đã xong hoặc không thể tiếp tục
-        if (callback && (successCount + errorCount >= (db1Alive && db2Alive ? 2 : 1))) {
-          callback(errorCount > 0 ? new Error('Some writes failed') : null, res);
+        // Gọi callback khi tất cả write hoàn thành
+        if (completed === tasks.length && callback) {
+          callback(null, res);   // tạm thời trả về kết quả của write cuối cùng
         }
       });
-    };
-
-    // Thực hiện write
-    if (db1Alive) tryWrite(db_1, 'db1');
-    if (db2Alive) tryWrite(db_2, 'db2');
-  }
+    });
+  },
 };
 
 module.exports = sql;
