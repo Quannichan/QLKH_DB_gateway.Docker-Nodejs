@@ -75,12 +75,9 @@ setInterval(checkHealth, 20000);
 
 // Flush pending writes
 async function flushQueue() {
-  if (pendingQueue.length === 0) {
-    console.log(C.gray + '[Queue] Không có task nào cần sync' + C.reset);
-    return;
-  }
+  if (pendingQueue.length === 0) return;
 
-  console.log(C.cyan + `[Queue] Bắt đầu sync ${pendingQueue.length} task...` + C.reset);
+  console.log(C.cyan + `[Queue] Bắt đầu sync ${pendingQueue.length} lệnh...` + C.reset);
 
   while (pendingQueue.length > 0) {
     const task = pendingQueue.shift();
@@ -88,27 +85,27 @@ async function flushQueue() {
     const targetName = task.target === 'db1' ? 'db_1' : 'db_2';
 
     if (!(task.target === 'db1' ? db1Alive : db2Alive)) {
-      console.log(C.yellow + `[Queue] ${targetName} vẫn DOWN → Hoãn sync` + C.reset);
+      console.log(C.yellow + `[Queue] ${targetName} vẫn DOWN, hoãn sync` + C.reset);
       pendingQueue.unshift(task);
       break;
     }
 
     try {
-      console.log(C.yellow + `[Sync] Đang chạy → ${targetName}:` + C.reset, task.sql.substring(0, 100));
+      console.log(C.yellow + `[Sync] Thực thi → ${targetName}:` + C.reset, task.sql.substring(0, 120) + '...');
       
-      await db.query(task.sql);
+      const result = await db.query(task.sql);
       
-      console.log(C.green + `[Sync] ✅ Thành công → ${targetName}` + C.reset);
+      console.log(C.green + `[Sync] ✅ Thành công → ${targetName} | Rows: ${result.rowCount || 0}` + C.reset);
     } catch (err) {
-      console.error(C.red + `[Sync] ❌ Thất bại → ${targetName}:` + C.reset, err.message);
+      console.error(C.red + `[Sync] ❌ Thất bại → ${targetName}` + C.reset, err.message);
       
-      // Nếu vẫn bị terminate thì đẩy lại queue
       if (err.code === '57P01' || err.code === 'ECONNRESET') {
+        console.log(C.red + `[Sync] DB bị terminate, đẩy lại queue` + C.reset);
         pendingQueue.unshift(task);
         if (task.target === 'db1') db1Alive = false;
         else db2Alive = false;
       }
-      break; // Dừng lại nếu sync lỗi
+      break; // Dừng nếu lỗi liên tục
     }
   }
 }
@@ -146,7 +143,6 @@ const sql = {
     }
 
     const tasks = [];
-
     if (db1Alive) tasks.push({ db: db_1, target: 'db1' });
     if (db2Alive) tasks.push({ db: db_2, target: 'db2' });
 
@@ -161,21 +157,19 @@ const sql = {
         if (err) {
           console.error(C.red + `❌ ${targetName} Write Failed` + C.reset, err.message);
 
-          if (err.code === '57P01') {
+          if (err.code === '57P01' || err.code === 'ECONNRESET') {
             if (target === 'db1') db1Alive = false;
             else db2Alive = false;
           }
 
-          // Queue để sync sau
           pendingQueue.push({ sql: queryStr, target });
-          console.log(C.yellow + `[Queue] Đã thêm task sync cho ${targetName}` + C.reset);
+          console.log(C.yellow + `[Queue] Đã queue sync cho ${targetName}` + C.reset);
         } else {
-          console.log(C.green + `✅ ${targetName} Write OK` + C.reset);
+          console.log(C.green + `✅ ${targetName} Write OK | Rows affected: ${res?.rowCount || 0}` + C.reset);
         }
 
-        // Gọi callback khi tất cả write hoàn thành
         if (completed === tasks.length && callback) {
-          callback(null, res);   // tạm thời trả về kết quả của write cuối cùng
+          callback(null, res);
         }
       });
     });
