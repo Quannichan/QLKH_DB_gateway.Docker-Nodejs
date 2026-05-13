@@ -15,9 +15,9 @@ const poolConfig = {
   max: 10,
   min: 2,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 8000,
   statement_timeout: 15000,
-  query_timeout: 15000,
+  query_timeout: 12000,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10000,
   ssl: { rejectUnauthorized: false }
@@ -25,6 +25,16 @@ const poolConfig = {
 
 const db_1 = new Pool({ ...poolConfig, host: process.env.DB_H, user: process.env.DB_U, password: process.env.DB_P, database: process.env.DB_N, port: parseInt(process.env.DB_PORT) || 5432 });
 const db_2 = new Pool({ ...poolConfig, host: process.env.DB_H_REP, user: process.env.DB_U_REP, password: process.env.DB_P_REP, database: process.env.DB_N_REP, port: parseInt(process.env.DB_PORT_REP) || 5432 });
+
+db_1.on('error', (err) => {
+    console.error(C.red + '🚨 db_1 Pool Error:' + C.reset, err.message);
+    db1Alive = false;
+});
+
+db_2.on('error', (err) => {
+    console.error(C.red + '🚨 db_2 Pool Error:' + C.reset, err.message);
+    db2Alive = false;
+});
 
 let db1Alive = true;
 let db2Alive = true;
